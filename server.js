@@ -15,8 +15,26 @@ const config = JSON.parse(fs.readFileSync("config.json", "utf8"));
 // A day is dropped from here whenever a new reading is saved into it.
 const recentDayCache = new Map();
 
-// Track if an update is currently in progress
+// Track if an update is currently in progress, and since when
 let updateInProgress = false;
+let updateStartedAt = 0;
+
+// A single update should never take this long. If it does, something hung,
+// so the flag is cleared and the next scheduled update can run.
+const staleUpdateMs = 5 * 60 * 1000;
+
+// How long ffmpeg may spend reading one frame from the live stream
+const frameCaptureTimeoutMs = 60 * 1000;
+
+function isUpdateRunning() {
+  if (updateInProgress && Date.now() - updateStartedAt > staleUpdateMs) {
+    console.error(
+      `Update has been running since ${new Date(updateStartedAt).toISOString()}, clearing it`
+    );
+    updateInProgress = false;
+  }
+  return updateInProgress;
+}
 
 const app = express();
 const port = 3113;
@@ -75,6 +93,8 @@ async function getFrameData() {
     return await new Promise((resolve, reject) => {
       const ffmpeg = spawn("ffmpeg", [
         "-y",
+        "-rw_timeout",
+        "15000000", // give up on a stalled network read after 15 seconds
         "-headers",
         `Referer: ${earthcamReferer}\r\n`,
         "-i",
@@ -99,7 +119,22 @@ async function getFrameData() {
         // console.error("ffmpeg:", err.toString());
       });
 
+      // If the stream stalls, ffmpeg can wait forever. Kill it so the
+      // update finishes and the next one can run.
+      const timer = setTimeout(() => {
+        ffmpeg.kill("SIGKILL");
+        reject(
+          new Error(`ffmpeg took longer than ${frameCaptureTimeoutMs / 1000}s to capture a frame`)
+        );
+      }, frameCaptureTimeoutMs);
+
+      ffmpeg.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+
       ffmpeg.on("close", (code) => {
+        clearTimeout(timer);
         if (code === 0) {
           resolve(Buffer.concat(chunks));
         } else {
@@ -444,12 +479,13 @@ async function getDominantColor(imageBuffer) {
 }
 
 async function updateCacheFiles() {
-  if (updateInProgress) {
+  if (isUpdateRunning()) {
     console.log("Update already in progress, skipping...");
     return;
   }
 
   updateInProgress = true;
+  updateStartedAt = Date.now();
   console.log("Updating cache files...");
 
   try {
@@ -833,7 +869,7 @@ app.get("/api", async (req, res) => {
 
 app.get("/update-cache", async (req, res) => {
   try {
-    if (updateInProgress) {
+    if (isUpdateRunning()) {
       return res.status(429).json({
         error: "Update already in progress",
         message: "Please wait for the current update to complete"
