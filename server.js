@@ -1467,8 +1467,24 @@ app.delete("/mcp", (req, res) => {
   });
 });
 
+// Take a reading on every interval boundary (:00, :15, :30, :45) from inside
+// the server, so readings keep coming even if the outside trigger that calls
+// /update-cache stops. If both fire at once, the second is skipped.
+function scheduleNextUpdate() {
+  const intervalMs = config.cache.updateIntervalMinutes * 60 * 1000;
+  const delay = intervalMs - (Date.now() % intervalMs) + 2000;
+  setTimeout(() => {
+    updateCacheFiles().catch((err) => {
+      console.error("Scheduled update failed:", err);
+    });
+    scheduleNextUpdate();
+  }, delay);
+}
+
 app.listen(port, () => {
   console.log(`Server is running at http://localhost:${port}`);
+
+  scheduleNextUpdate();
 
   // Read the history data once up front so the first /history visit is fast
   try {
