@@ -1339,7 +1339,8 @@ function buildMcpServer() {
     "get_current_sky_color",
     {
       description:
-        "Get the current sky colors over NYC (west, north-west, north-east, east) sampled from the live SUMMIT One Vanderbilt webcam. Updated every 15 minutes."
+        "Get the current sky colors over NYC (west, north-west, north-east, east) sampled from the live SUMMIT One Vanderbilt webcam. Updated every 15 minutes.",
+      annotations: { readOnlyHint: true }
     },
     async () => {
       const cached = await getCachedData();
@@ -1366,6 +1367,7 @@ function buildMcpServer() {
     {
       description:
         "Look up historical NYC sky colors for a specific date (and optional time). If only date is given, returns all 15-minute intervals recorded that day. Times are New York local time.",
+      annotations: { readOnlyHint: true },
       inputSchema: {
         date: z
           .string()
